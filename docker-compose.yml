@@ -1,0 +1,91 @@
+version: "3.9"
+
+services:
+  frontend:
+    build: ./frontend
+    ports: ["3000:3000"]
+    depends_on: [backend]
+
+  backend:
+    build: ./backend
+    ports: ["8000:8000"]
+    env_file: .env
+    depends_on: [redis, postgres, ollama, chromadb]
+
+  worker_ingest:
+    build: ./backend
+    command: celery -A workers.celery_app worker -Q ingest -c 2 --loglevel=info
+    env_file: .env
+    depends_on: [redis, postgres]
+
+  worker_leads:
+    build: ./backend
+    command: celery -A workers.celery_app worker -Q leads -c 4 --loglevel=info
+    env_file: .env
+    depends_on: [redis, postgres]
+    deploy:
+      replicas: 3
+
+  worker_approvals:
+    build: ./backend
+    command: celery -A workers.celery_app worker -Q approvals -c 2 --loglevel=info
+    env_file: .env
+
+  worker_dlq:
+    build: ./backend
+    command: celery -A workers.celery_app worker -Q dlq -c 1 --loglevel=info
+    env_file: .env
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    volumes: ["redis_data:/data"]
+    command: redis-server --appendonly yes
+
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: agents
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: pass
+    volumes: ["pg_data:/var/lib/postgresql/data"]
+    ports: ["5432:5432"]
+
+  ollama:
+    image: ollama/ollama
+    ports: ["11434:11434"]
+    volumes: ["ollama_data:/root/.ollama"]
+
+  chromadb:
+    image: chromadb/chroma
+    ports: ["8001:8001"]
+    volumes: ["chroma_data:/chroma/chroma"]
+
+  langfuse:
+    image: langfuse/langfuse:latest
+    ports: ["3001:3000"]
+    environment:
+      DATABASE_URL: postgresql://user:pass@postgres:5432/agents
+    depends_on: [postgres]
+
+  prometheus:
+    image: prom/prometheus
+    volumes: ["./infra/prometheus.yml:/etc/prometheus/prometheus.yml"]
+    ports: ["9090:9090"]
+
+  grafana:
+    image: grafana/grafana
+    ports: ["3002:3000"]
+    depends_on: [prometheus]
+
+  flower:
+    image: mher/flower
+    command: celery flower --broker=redis://redis:6379/0
+    ports: ["5555:5555"]
+    depends_on: [redis]
+
+volumes:
+  redis_data:
+  pg_data:
+  ollama_data:
+  chroma_data:
